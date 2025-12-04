@@ -5,7 +5,7 @@
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:wf="clr-namespace:System.Windows.Forms;assembly=System.Windows.Forms"
         mc:Ignorable="d"
-        Title="局域网屏幕共享" Height="700" Width="1000" 
+        Title="局域网屏幕共享" Height="700" Width="1050" 
         Closing="Window_Closing" 
         StateChanged="Window_StateChanged"
         MouseDoubleClick="Window_MouseDoubleClick"
@@ -69,10 +69,27 @@
                     <TextBlock Text="目标 IP：" Foreground="White" Width="70"/>
                     <TextBox x:Name="TxtIp" Width="150" Text="192.168.1.100"/>
                     
-                    <TextBlock Text="端口：" Foreground="White" Margin="25,0,8,0"/>
+                    <!-- Device Discovery Dropdown -->
+                    <ComboBox x:Name="CmbDevices" Width="200" Margin="8,0,0,0" 
+                              SelectionChanged="CmbDevices_SelectionChanged"
+                              ToolTip="自动发现的接收端设备">
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="🖥️ " VerticalAlignment="Center"/>
+                                    <TextBlock Text="{Binding Name}" VerticalAlignment="Center"/>
+                                    <TextBlock Text=" - " VerticalAlignment="Center" Foreground="Gray"/>
+                                    <TextBlock Text="{Binding Ip}" VerticalAlignment="Center" Foreground="Gray"/>
+                                </StackPanel>
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
+                    <TextBlock x:Name="TxtDeviceCount" Text="🔍 搜索中..." Foreground="#ff9800" Margin="8,0,0,0" Width="100"/>
+                    
+                    <TextBlock Text="端口：" Foreground="White" Margin="20,0,8,0"/>
                     <TextBox x:Name="TxtPort" Width="70" Text="5000"/>
 
-                    <Button x:Name="BtnCopyIp" Content="📋 复制本机 IP" Margin="25,0,0,0" Click="BtnCopyIp_Click" 
+                    <Button x:Name="BtnCopyIp" Content="📋 复制本机 IP" Margin="20,0,0,0" Click="BtnCopyIp_Click" 
                             Background="#3e3e42" Foreground="White" BorderThickness="0" Width="120"/>
                 </StackPanel>
 
@@ -105,6 +122,15 @@
                             Visibility="Collapsed"/>
                     <Button x:Name="BtnMinimize" Content="📥 最小化到托盘" Width="140" Click="BtnMinimize_Click" 
                             Background="#9e9e9e" Foreground="White" BorderThickness="0" Margin="12,0,0,0"/>
+                    
+                    <!-- Connection Status Indicator -->
+                    <Border x:Name="ConnectionIndicator" Background="#333" CornerRadius="4" Padding="10,0" Margin="20,0,0,0" 
+                            VerticalAlignment="Center" Visibility="Collapsed">
+                        <StackPanel Orientation="Horizontal">
+                            <Ellipse x:Name="StatusDot" Width="10" Height="10" Fill="#4caf50" Margin="0,0,8,0"/>
+                            <TextBlock x:Name="TxtConnectionStatus" Text="已连接" Foreground="White"/>
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
             </StackPanel>
         </Border>

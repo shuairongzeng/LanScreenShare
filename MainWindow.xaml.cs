@@ -1,10 +1,12 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Threading;
 using Gst;
 using Gst.Video;
@@ -20,13 +22,17 @@ namespace LanScreenShare
         private bool _isSender = true;
         private AppSettings _settings;
         private DispatcherTimer? _statsTimer;
+        private DispatcherTimer? _heartbeatTimer;
         private System.DateTime _startTime;
-        private long _frameCount = 0;
         private bool _isFullscreen = false;
         private WindowState _previousWindowState;
         private WindowStyle _previousWindowStyle;
         private bool _useHardwareEncoder = false;
-        private string _encoderName = "x264enc";
+        private NetworkService? _networkService;
+        private int _reconnectAttempts = 0;
+        private const int MAX_RECONNECT_ATTEMPTS = 5;
+        private bool _isReconnecting = false;
+        private string _currentTargetIp = "";
 
         public MainWindow()
         {
@@ -43,6 +49,9 @@ namespace LanScreenShare
 
                 // Setup notify icon for system tray
                 SetupNotifyIcon();
+
+                // Setup network service
+                SetupNetworkService();
 
                 // Setup bitrate slider event
                 SliderBitrate.ValueChanged += SliderBitrate_ValueChanged;
@@ -65,36 +74,221 @@ namespace LanScreenShare
             UpdateUIState();
         }
 
+        private void SetupNetworkService()
+        {
+            _networkService = new NetworkService();
+            _networkService.DevicesUpdated += OnDevicesUpdated;
+            _networkService.ConnectionLost += OnConnectionLost;
+            _networkService.ConnectionStatusChanged += OnConnectionStatusChanged;
+        }
+
+        private void OnDevicesUpdated(List<DiscoveredDevice> devices)
+        {
+            Dispatcher.Invoke(() =>
+            {
+                CmbDevices.ItemsSource = devices;
+                if (devices.Count > 0)
+                {
+                    TxtDeviceCount.Text = $"🟢 发现 {devices.Count} 台设备";
+                    TxtDeviceCount.Foreground = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#4caf50"));
+                }
+                else
+                {
+                    TxtDeviceCount.Text = "🔍 搜索中...";
+                    TxtDeviceCount.Foreground = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#ff9800"));
+                }
+            });
+        }
+
+        private void OnConnectionLost()
+        {
+            Dispatcher.Invoke(() =>
+            {
+                if (_pipeline != null && !_isReconnecting)
+                {
+                    TxtStatus.Text = "⚠️ 连接丢失，正在重连...";
+                    UpdateConnectionStatus(false);
+                    TryReconnect();
+                }
+            });
+        }
+
+        private void OnConnectionStatusChanged(bool isOnline)
+        {
+            Dispatcher.Invoke(() =>
+            {
+                UpdateConnectionStatus(isOnline);
+            });
+        }
+
+        private void UpdateConnectionStatus(bool isOnline)
+        {
+            ConnectionIndicator.Visibility = Visibility.Visible;
+            if (isOnline)
+            {
+                StatusDot.Fill = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#4caf50"));
+                TxtConnectionStatus.Text = "已连接";
+                _reconnectAttempts = 0;
+            }
+            else
+            {
+                StatusDot.Fill = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#f44336"));
+                TxtConnectionStatus.Text = "连接断开";
+            }
+        }
+
+        private void CmbDevices_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (CmbDevices.SelectedItem is DiscoveredDevice device)
+            {
+                TxtIp.Text = device.Ip;
+            }
+        }
+
+        private async void TryReconnect()
+        {
+            if (_isReconnecting || _reconnectAttempts >= MAX_RECONNECT_ATTEMPTS)
+            {
+                if (_reconnectAttempts >= MAX_RECONNECT_ATTEMPTS)
+                {
+                    TxtStatus.Text = "❌ 重连失败，已达到最大尝试次数";
+                    StopPipeline();
+                }
+                return;
+            }
+
+            _isReconnecting = true;
+            _reconnectAttempts++;
+            TxtStatus.Text = $"🔄 正在重连... ({_reconnectAttempts}/{MAX_RECONNECT_ATTEMPTS})";
+
+            // Wait a bit before reconnecting
+            await System.Threading.Tasks.Task.Delay(2000);
+
+            try
+            {
+                // Stop current pipeline
+                if (_pipeline != null)
+                {
+                    _pipeline.SetState(State.Null);
+                    _pipeline.Dispose();
+                    _pipeline = null;
+                }
+
+                // Restart pipeline
+                RestartPipeline();
+                
+                _isReconnecting = false;
+            }
+            catch (Exception ex)
+            {
+                _isReconnecting = false;
+                TxtStatus.Text = $"重连失败: {ex.Message}";
+                TryReconnect(); // Try again
+            }
+        }
+
+        private void RestartPipeline()
+        {
+            string ip = _currentTargetIp;
+            string port = TxtPort.Text.Trim();
+            int bitrate = (int)SliderBitrate.Value;
+            int framerate = GetSelectedFramerate();
+
+            string pipelineStr;
+            if (_isSender)
+            {
+                bool isWin10OrLater = Environment.OSVersion.Version.Major >= 10;
+                string captureSrc = isWin10OrLater ? "dxgiscreencapsrc" : "gdiscreencapsrc";
+                string encoderStr = _useHardwareEncoder 
+                    ? $"d3d11h264enc bitrate={bitrate}"
+                    : $"x264enc tune=zerolatency bitrate={bitrate} speed-preset=ultrafast key-int-max={framerate}";
+
+                pipelineStr = $@"
+                    {captureSrc} ! 
+                    videorate ! video/x-raw,framerate={framerate}/1 !
+                    videoconvert ! video/x-raw,format=I420 ! 
+                    {encoderStr} ! 
+                    rtph264pay config-interval=1 ! 
+                    udpsink host={ip} port={port} sync=false";
+            }
+            else
+            {
+                pipelineStr = $@"
+                    udpsrc port={port} caps=""application/x-rtp, media=(string)video, clock-rate=(int)90000, encoding-name=(string)H264"" ! 
+                    rtph264depay ! 
+                    avdec_h264 ! 
+                    videoconvert ! 
+                    autovideosink name=video_sink sync=false";
+            }
+
+            _pipeline = (Pipeline)Parse.Launch(pipelineStr);
+
+            if (!_isSender)
+            {
+                var bus = _pipeline.Bus;
+                bus.EnableSyncMessageEmission();
+                bus.SyncMessage += (o, args) =>
+                {
+                    var msg = args.Message;
+                    if (Gst.Video.Global.IsVideoOverlayPrepareWindowHandleMessage(msg))
+                    {
+                        try 
+                        {
+                            var src = msg.Src as Element;
+                            if (src != null)
+                            {
+                                var overlay = new VideoOverlayAdapter(src.Handle);
+                                overlay.WindowHandle = _videoPanel.Handle;
+                            }
+                        }
+                        catch { }
+                    }
+                };
+            }
+
+            var ret = _pipeline.SetState(State.Playing);
+            if (ret != StateChangeReturn.Failure)
+            {
+                TxtStatus.Text = _isSender ? "✅ 重连成功，正在共享屏幕..." : "✅ 重连成功，正在接收画面...";
+                UpdateConnectionStatus(true);
+            }
+        }
+
+        private void StartHeartbeatTimer()
+        {
+            _heartbeatTimer = new DispatcherTimer();
+            _heartbeatTimer.Interval = TimeSpan.FromSeconds(3);
+            _heartbeatTimer.Tick += async (s, e) =>
+            {
+                if (_isSender && !string.IsNullOrEmpty(_currentTargetIp) && _networkService != null)
+                {
+                    bool isOnline = await _networkService.SendHeartbeat(_currentTargetIp);
+                    // Connection status is handled by the event
+                }
+            };
+            _heartbeatTimer.Start();
+        }
+
         private void DetectHardwareEncoder()
         {
             try
             {
-                // Check if we're on Windows 10+ for DXGI and D3D11
                 bool isWin10 = Environment.OSVersion.Version.Major >= 10;
                 
                 if (isWin10)
                 {
-                    // Try to detect hardware encoders by checking registry or just assume available
-                    // In practice, we'll try d3d11h264enc first and fall back to x264enc
-                    // For now, we'll use a simple check based on OS
-                    
-                    // Check for NVIDIA (nvh264enc) or AMD (amfh264enc) or Intel (qsvh264enc)
-                    // This is a simplified detection - in production you'd probe GStreamer elements
                     _useHardwareEncoder = true;
-                    _encoderName = "d3d11h264enc"; // Windows 10+ D3D11 encoder
                     TxtEncoder.Text = "🚀 硬件编码 (D3D11)";
                 }
                 else
                 {
                     _useHardwareEncoder = false;
-                    _encoderName = "x264enc";
                     TxtEncoder.Text = "💻 软件编码 (x264)";
                 }
             }
             catch
             {
                 _useHardwareEncoder = false;
-                _encoderName = "x264enc";
                 TxtEncoder.Text = "💻 软件编码 (x264)";
             }
         }
@@ -178,6 +372,17 @@ namespace LanScreenShare
 
             _isSender = RadioSender.IsChecked == true;
             UpdateUIState();
+
+            // Toggle network service mode
+            _networkService?.Stop();
+            if (_isSender)
+            {
+                _networkService?.StartAsSender();
+            }
+            else
+            {
+                _networkService?.StartAsReceiver();
+            }
         }
 
         private void UpdateUIState()
@@ -186,6 +391,8 @@ namespace LanScreenShare
 
             bool isSender = RadioSender.IsChecked == true;
             TxtIp.IsEnabled = isSender;
+            CmbDevices.Visibility = isSender ? Visibility.Visible : Visibility.Collapsed;
+            TxtDeviceCount.Visibility = isSender ? Visibility.Visible : Visibility.Collapsed;
             QualityPanel.Visibility = isSender ? Visibility.Visible : Visibility.Collapsed;
             BtnFullscreen.Visibility = isSender ? Visibility.Collapsed : Visibility.Visible;
         }
@@ -224,20 +431,20 @@ namespace LanScreenShare
                 return;
             }
 
+            _currentTargetIp = ip;
+            _reconnectAttempts = 0;
+
             try
             {
                 string pipelineStr;
                 if (_isSender)
                 {
-                    // Check OS for capture method
                     bool isWin10OrLater = Environment.OSVersion.Version.Major >= 10;
                     string captureSrc = isWin10OrLater ? "dxgiscreencapsrc" : "gdiscreencapsrc";
 
-                    // Build encoder string based on hardware/software
                     string encoderStr;
                     if (_useHardwareEncoder)
                     {
-                        // Try hardware encoder first
                         encoderStr = $"d3d11h264enc bitrate={bitrate}";
                     }
                     else
@@ -271,11 +478,9 @@ namespace LanScreenShare
                 }
                 catch (Exception parseEx)
                 {
-                    // If hardware encoder fails, fall back to software
                     if (_useHardwareEncoder && parseEx.Message.Contains("d3d11h264enc"))
                     {
                         _useHardwareEncoder = false;
-                        _encoderName = "x264enc";
                         TxtEncoder.Text = "💻 软件编码 (x264)";
                         
                         string fallbackPipeline = $@"
@@ -327,10 +532,17 @@ namespace LanScreenShare
                 // Success! Save settings
                 SaveSettings();
                 _startTime = System.DateTime.Now;
-                _frameCount = 0;
 
-                // Start stats timer
+                // Start timers
                 StartStatsTimer();
+                if (_isSender)
+                {
+                    StartHeartbeatTimer();
+                }
+
+                // Update UI
+                ConnectionIndicator.Visibility = Visibility.Visible;
+                UpdateConnectionStatus(true);
 
                 BtnStart.IsEnabled = false;
                 BtnStop.IsEnabled = true;
@@ -338,6 +550,7 @@ namespace LanScreenShare
                 RadioReceiver.IsEnabled = false;
                 TxtIp.IsEnabled = false;
                 TxtPort.IsEnabled = false;
+                CmbDevices.IsEnabled = false;
                 SliderBitrate.IsEnabled = false;
                 CmbFramerate.IsEnabled = false;
                 TxtStatus.Text = _isSender ? "正在共享屏幕..." : "正在接收画面...";
@@ -381,6 +594,8 @@ namespace LanScreenShare
         {
             _statsTimer?.Stop();
             _statsTimer = null;
+            _heartbeatTimer?.Stop();
+            _heartbeatTimer = null;
 
             if (_pipeline != null)
             {
@@ -389,10 +604,15 @@ namespace LanScreenShare
                 _pipeline = null;
             }
 
+            ConnectionIndicator.Visibility = Visibility.Collapsed;
+            _reconnectAttempts = 0;
+            _isReconnecting = false;
+
             BtnStart.IsEnabled = true;
             BtnStop.IsEnabled = false;
             RadioSender.IsEnabled = true;
             RadioReceiver.IsEnabled = true;
+            CmbDevices.IsEnabled = true;
             SliderBitrate.IsEnabled = true;
             CmbFramerate.IsEnabled = true;
             TxtStatus.Text = "已停止";
@@ -409,7 +629,6 @@ namespace LanScreenShare
         {
             if (!_isFullscreen)
             {
-                // Enter fullscreen
                 _previousWindowState = WindowState;
                 _previousWindowStyle = WindowStyle;
                 
@@ -420,7 +639,6 @@ namespace LanScreenShare
             }
             else
             {
-                // Exit fullscreen
                 WindowStyle = _previousWindowStyle;
                 WindowState = _previousWindowState;
                 ControlPanel.Visibility = Visibility.Visible;
@@ -471,6 +689,8 @@ namespace LanScreenShare
         private void Window_Closing(object sender, System.ComponentModel.CancelEventArgs e)
         {
             StopPipeline();
+            _networkService?.Stop();
+            _networkService?.Dispose();
             
             if (_notifyIcon != null)
             {
