@@ -5,47 +5,127 @@
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:wf="clr-namespace:System.Windows.Forms;assembly=System.Windows.Forms"
         mc:Ignorable="d"
-        Title="LAN Screen Share" Height="600" Width="800" Closing="Window_Closing">
-    <Grid>
+        Title="局域网屏幕共享" Height="700" Width="1000" 
+        Closing="Window_Closing" 
+        StateChanged="Window_StateChanged"
+        MouseDoubleClick="Window_MouseDoubleClick"
+        KeyDown="Window_KeyDown">
+    <Window.Resources>
+        <Style TargetType="Button">
+            <Setter Property="Padding" Value="12,8"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="HorizontalContentAlignment" Value="Center"/>
+            <Setter Property="MinHeight" Value="32"/>
+        </Style>
+        <Style TargetType="TextBlock">
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style TargetType="RadioButton">
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+        </Style>
+        <Style TargetType="TextBox">
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Padding" Value="6,4"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="MinHeight" Value="28"/>
+        </Style>
+        <Style TargetType="ComboBox">
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Padding" Value="6,4"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="MinHeight" Value="28"/>
+        </Style>
+        <Style TargetType="Slider">
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="MinHeight" Value="22"/>
+        </Style>
+    </Window.Resources>
+    
+    <Grid x:Name="MainGrid">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <!-- Controls -->
-        <Border Grid.Row="0" Padding="10" Background="#f0f0f0">
-            <StackPanel Orientation="Vertical">
-                <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
-                    <TextBlock Text="Mode: " VerticalAlignment="Center" FontWeight="Bold"/>
-                    <RadioButton x:Name="RadioSender" Content="Sender (Share Screen)" GroupName="Mode" IsChecked="True" Margin="10,0" Checked="Mode_Checked"/>
-                    <RadioButton x:Name="RadioReceiver" Content="Receiver (View Screen)" GroupName="Mode" Margin="10,0" Checked="Mode_Checked"/>
+        <!-- Controls Panel -->
+        <Border Grid.Row="0" x:Name="ControlPanel" Padding="15" Background="#2d2d30">
+            <StackPanel>
+                <!-- Row 1: Mode Selection -->
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,12" Height="30">
+                    <TextBlock Text="模式：" FontWeight="Bold" Foreground="White" Width="70"/>
+                    <RadioButton x:Name="RadioSender" Content="📤 发送端 (共享屏幕)" GroupName="Mode" IsChecked="True" 
+                                 Foreground="White" Margin="0,0,40,0" Checked="Mode_Checked"/>
+                    <RadioButton x:Name="RadioReceiver" Content="📥 接收端 (观看屏幕)" GroupName="Mode" 
+                                 Foreground="White" Checked="Mode_Checked"/>
                 </StackPanel>
 
-                <StackPanel Orientation="Horizontal">
-                    <TextBlock Text="Target IP:" VerticalAlignment="Center" Margin="0,0,5,0"/>
-                    <TextBox x:Name="TxtIp" Width="120" Text="192.168.209.238" VerticalAlignment="Center" Margin="0,0,15,0"/>
+                <!-- Row 2: Connection Settings -->
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,12" Height="32">
+                    <TextBlock Text="目标 IP：" Foreground="White" Width="70"/>
+                    <TextBox x:Name="TxtIp" Width="150" Text="192.168.1.100"/>
                     
-                    <TextBlock Text="Port:" VerticalAlignment="Center" Margin="0,0,5,0"/>
-                    <TextBox x:Name="TxtPort" Width="60" Text="5000" VerticalAlignment="Center" Margin="0,0,15,0"/>
+                    <TextBlock Text="端口：" Foreground="White" Margin="25,0,8,0"/>
+                    <TextBox x:Name="TxtPort" Width="70" Text="5000"/>
 
-                    <Button x:Name="BtnStart" Content="Start" Width="80" Click="BtnStart_Click" Margin="0,0,10,0"/>
-                    <Button x:Name="BtnStop" Content="Stop" Width="80" Click="BtnStop_Click" IsEnabled="False"/>
+                    <Button x:Name="BtnCopyIp" Content="📋 复制本机 IP" Margin="25,0,0,0" Click="BtnCopyIp_Click" 
+                            Background="#3e3e42" Foreground="White" BorderThickness="0" Width="120"/>
+                </StackPanel>
+
+                <!-- Row 3: Quality Settings (Sender Only) -->
+                <StackPanel x:Name="QualityPanel" Orientation="Horizontal" Margin="0,0,0,12" Height="32">
+                    <TextBlock Text="码率：" Foreground="White" Width="70"/>
+                    <Slider x:Name="SliderBitrate" Width="160" Minimum="1000" Maximum="20000" Value="8000" 
+                            TickFrequency="1000" IsSnapToTickEnabled="True"/>
+                    <TextBlock x:Name="TxtBitrate" Text="8 Mbps" Foreground="#4fc3f7" Width="70" Margin="10,0,0,0"/>
+
+                    <TextBlock Text="帧率：" Foreground="White" Margin="25,0,8,0"/>
+                    <ComboBox x:Name="CmbFramerate" Width="90" SelectedIndex="1">
+                        <ComboBoxItem Content="30 FPS"/>
+                        <ComboBoxItem Content="50 FPS"/>
+                        <ComboBoxItem Content="60 FPS"/>
+                    </ComboBox>
+
+                    <TextBlock Text="编码：" Foreground="White" Margin="25,0,8,0"/>
+                    <TextBlock x:Name="TxtEncoder" Text="检测中..." Foreground="#81c784" Width="140"/>
+                </StackPanel>
+
+                <!-- Row 4: Control Buttons -->
+                <StackPanel Orientation="Horizontal" Height="36">
+                    <Button x:Name="BtnStart" Content="▶ 开始" Width="90" Click="BtnStart_Click" 
+                            Background="#4caf50" Foreground="White" BorderThickness="0"/>
+                    <Button x:Name="BtnStop" Content="⏹ 停止" Width="90" Click="BtnStop_Click" IsEnabled="False" 
+                            Background="#f44336" Foreground="White" BorderThickness="0" Margin="12,0,0,0"/>
+                    <Button x:Name="BtnFullscreen" Content="⛶ 全屏" Width="90" Click="BtnFullscreen_Click" 
+                            Background="#2196f3" Foreground="White" BorderThickness="0" Margin="12,0,0,0"
+                            Visibility="Collapsed"/>
+                    <Button x:Name="BtnMinimize" Content="📥 最小化到托盘" Width="140" Click="BtnMinimize_Click" 
+                            Background="#9e9e9e" Foreground="White" BorderThickness="0" Margin="12,0,0,0"/>
                 </StackPanel>
             </StackPanel>
         </Border>
 
         <!-- Video Area -->
-        <WindowsFormsHost Grid.Row="1" x:Name="WfHost" Background="Black">
-            <!-- The panel will be created in code-behind or we can try to declare it here if assembly is known, 
-                 but code-behind is safer for WinForms controls in WPF -->
-        </WindowsFormsHost>
+        <WindowsFormsHost Grid.Row="1" x:Name="WfHost" Background="Black"/>
 
         <!-- Status Bar -->
-        <StatusBar Grid.Row="2">
-            <StatusBarItem>
-                <TextBlock x:Name="TxtStatus" Text="Ready"/>
-            </StatusBarItem>
-        </StatusBar>
+        <Border Grid.Row="2" Background="#1e1e1e" Padding="12,8">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                
+                <TextBlock x:Name="TxtStatus" Text="就绪" Foreground="#9e9e9e" Grid.Column="0"/>
+                
+                <StackPanel Orientation="Horizontal" Grid.Column="1">
+                    <TextBlock x:Name="TxtStats" Text="" Foreground="#4fc3f7"/>
+                </StackPanel>
+            </Grid>
+        </Border>
     </Grid>
 </Window>
