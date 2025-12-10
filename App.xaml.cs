@@ -1,6 +1,5 @@
-﻿using System.Configuration;
-using System.Data;
-using System.Windows;
+﻿using System.Windows;
+using System.IO;
 
 namespace LanScreenShare;
 
@@ -9,57 +8,103 @@ namespace LanScreenShare;
 /// </summary>
 public partial class App : System.Windows.Application
 {
+    // GStreamer 是否已成功初始化
+    public static bool IsGStreamerInitialized { get; private set; } = false;
+
     // 重写启动逻辑
     protected override void OnStartup(StartupEventArgs e)
     {
-        // 1. 先配置路径 (最重要的一步！)
+        // 1. 先设置 GStreamer 路径（必须在 Gst.Application.Init() 之前）
         SetupGStreamerPath();
 
-        // 2. 再初始化 GStreamer
-        try
+        // 2. 初始化 GStreamer
+        if (!TryInitializeGStreamer(out string? initError))
         {
-            Gst.Application.Init();
-        }
-        catch (Exception ex)
-        {
-            System.Windows.Forms.MessageBox.Show($"GStreamer 初始化失败: {ex.Message}\n请检查 gstreamer 文件夹是否完整。", "严重错误");
-            Shutdown(); // 无法继续运行，直接退出
+            ShowGStreamerError(initError ?? "未知错误");
+            Shutdown();
             return;
         }
 
-        // 3. 最后才启动主窗口
+        IsGStreamerInitialized = true;
+
+        // 3. 启动主窗口
         base.OnStartup(e);
     }
 
-    // 把那个配置路径的函数放在这里
+    /// <summary>
+    /// 设置 GStreamer 环境变量（适配 GstSharpBundle 的目录结构）
+    /// </summary>
     private void SetupGStreamerPath()
     {
-        // 获取当前 EXE 所在的目录
         string appDir = AppDomain.CurrentDomain.BaseDirectory;
+        
+        // GstSharpBundle 的目录结构: gstreamer/win-x64/bin/ 和 gstreamer/win-x64/lib/gstreamer-1.0/
+        string gstBinDir = Path.Combine(appDir, "gstreamer", "win-x64", "bin");
+        string gstPluginDir = Path.Combine(appDir, "gstreamer", "win-x64", "lib", "gstreamer-1.0");
 
-        // 指向 gstreamer 文件夹
-        string gstDir = System.IO.Path.Combine(appDir, "gstreamer");
-        string binDir = System.IO.Path.Combine(gstDir, "bin");
-        string pluginDir = System.IO.Path.Combine(gstDir, "lib", "gstreamer-1.0");
-
-        // 检查文件夹是否存在，防止小白用户没复制对
-        if (!System.IO.Directory.Exists(binDir))
+        // 如果 GstSharpBundle 目录存在，设置环境变量
+        if (Directory.Exists(gstBinDir))
         {
-            // 如果是开发环境，可能不需要绿色版，直接跳过
-            return;
+            // 将 GStreamer bin 目录添加到 PATH
+            string? currentPath = Environment.GetEnvironmentVariable("PATH");
+            Environment.SetEnvironmentVariable("PATH", gstBinDir + ";" + currentPath);
+
+            // 设置插件路径
+            if (Directory.Exists(gstPluginDir))
+            {
+                Environment.SetEnvironmentVariable("GST_PLUGIN_PATH", gstPluginDir);
+            }
+
+            // 设置缓存目录
+            string cacheDir = Path.Combine(appDir, "cache");
+            if (!Directory.Exists(cacheDir))
+            {
+                Directory.CreateDirectory(cacheDir);
+            }
+            Environment.SetEnvironmentVariable("GST_REGISTRY", Path.Combine(cacheDir, "registry.bin"));
         }
+    }
 
-        // 1. 设置 PATH
-        string currentPath = Environment.GetEnvironmentVariable("PATH");
-        Environment.SetEnvironmentVariable("PATH", binDir + ";" + currentPath);
+    /// <summary>
+    /// 尝试初始化 GStreamer
+    /// </summary>
+    private bool TryInitializeGStreamer(out string? errorMessage)
+    {
+        try
+        {
+            Gst.Application.Init();
+            errorMessage = null;
+            return true;
+        }
+        catch (DllNotFoundException ex)
+        {
+            errorMessage = $"找不到 GStreamer DLL: {ex.Message}\n\n请确保 gstreamer 文件夹完整";
+            return false;
+        }
+        catch (TypeInitializationException ex)
+        {
+            errorMessage = $"GStreamer 类型初始化失败: {ex.InnerException?.Message ?? ex.Message}";
+            return false;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"GStreamer 初始化失败: {ex.Message}";
+            return false;
+        }
+    }
 
-        // 2. 设置 GST_PLUGIN_PATH
-        Environment.SetEnvironmentVariable("GST_PLUGIN_PATH", pluginDir);
-
-        // 3. 设置缓存路径 (可选)
-        string cacheDir = System.IO.Path.Combine(appDir, "cache");
-        if (!System.IO.Directory.Exists(cacheDir)) System.IO.Directory.CreateDirectory(cacheDir);
-        Environment.SetEnvironmentVariable("GST_REGISTRY", System.IO.Path.Combine(cacheDir, "registry.bin"));
+    /// <summary>
+    /// 显示 GStreamer 错误对话框
+    /// </summary>
+    private void ShowGStreamerError(string message)
+    {
+        System.Windows.MessageBox.Show(
+            message,
+            "GStreamer 初始化失败",
+            MessageBoxButton.OK,
+            MessageBoxImage.Error);
     }
 }
+
+
 

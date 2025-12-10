@@ -198,7 +198,7 @@ namespace LanScreenShare
             if (_isSender)
             {
                 bool isWin10OrLater = Environment.OSVersion.Version.Major >= 10;
-                string captureSrc = isWin10OrLater ? "dxgiscreencapsrc" : "gdiscreencapsrc";
+                string captureSrc = isWin10OrLater ? "d3d11screencapturesrc" : "gdiscreencapsrc";
                 string encoderStr = _useHardwareEncoder 
                     ? $"d3d11h264enc bitrate={bitrate}"
                     : $"x264enc tune=zerolatency bitrate={bitrate} speed-preset=ultrafast key-int-max={framerate}";
@@ -440,7 +440,7 @@ namespace LanScreenShare
                 if (_isSender)
                 {
                     bool isWin10OrLater = Environment.OSVersion.Version.Major >= 10;
-                    string captureSrc = isWin10OrLater ? "dxgiscreencapsrc" : "gdiscreencapsrc";
+                    string captureSrc = isWin10OrLater ? "d3d11screencapturesrc" : "gdiscreencapsrc";
 
                     string encoderStr;
                     if (_useHardwareEncoder)
@@ -484,7 +484,7 @@ namespace LanScreenShare
                         TxtEncoder.Text = "💻 软件编码 (x264)";
                         
                         string fallbackPipeline = $@"
-                            {(Environment.OSVersion.Version.Major >= 10 ? "dxgiscreencapsrc" : "gdiscreencapsrc")} ! 
+                            {(Environment.OSVersion.Version.Major >= 10 ? "d3d11screencapturesrc" : "gdiscreencapsrc")} ! 
                             videorate ! video/x-raw,framerate={framerate}/1 !
                             videoconvert ! video/x-raw,format=I420 ! 
                             x264enc tune=zerolatency bitrate={bitrate} speed-preset=ultrafast key-int-max={framerate} ! 
